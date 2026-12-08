@@ -28,6 +28,7 @@ Both crawl the same way and process the pages with the same code
 | `hel-fi-pages-<crawl>` | One per crawl, deleted when the crawl is processed: the crawler's output, each page's HTML. |
 | `hel-fi` | The search index (an alias of `hel-fi-v1`): URL, title (`label`), language, content type (`entity_bundle`, from `<meta name="helfi_content_type">`), Markdown, and the chunks' snippets, section anchors and vectors (`embeddings_text_embedding_3_large`). The field names are those of the `helfi_search` Drupal module. |
 | `hel-fi-embedding-cache` | A vector per chunk, by content hash. Unchanged pages aren't processed again, and a changed page re-embeds only its changed chunks. The full crawl prunes unused vectors once a day. |
+| `hel-fi-search-queries` | The search queries users made, one document per normalized query: the query, `language`, `model`, its `vector`, how many times it was searched (`count`), and the days it was first and last searched. See [Search queries](#search-queries). |
 
 The text processing (`src/Pipeline/`) is ported from `helfi_search`.
 
@@ -121,6 +122,7 @@ All requests except `/health` need `Authorization: Bearer <WEBHOOK_TOKEN>`.
 | Request | Response |
 |---|---|
 | `POST /webhook` with `{"url": "https://…", "action": "update"}` | `202` queued. `action` is `update` (default) or `delete`. `400` invalid request, `401` wrong token, `422` site not in `crawler.yml`. |
+| `POST /search-queries` with `{"query": "…", "language": "fi", "vector": "<base64>"}` | `202` with `{"stored": true}`, or `{"stored": false, "reason": "…"}` when the query isn't stored. `400` invalid request. See [Search queries](#search-queries). |
 | `GET /status` | `{"pending": 3, "processing": 1, "batches": 1, "failed": 0, "workers": ["worker-1"]}`: changes waiting, URLs in batches being processed, failed changes (see `bin/console app:queue`), and the workers seen in the last 15 minutes. |
 | `GET /health` | `200` when ready, `503` when Redis or `crawler.yml` isn't usable. A `POST /webhook` gets `503` too when Redis is down: retry later. |
 
@@ -141,6 +143,40 @@ requests for 30 seconds.
 A change that fails is retried after 1, 2, 4 and 8 minutes, then marked as
 failed. `bin/console app:queue` lists the failed changes with their errors, and
 `bin/console app:queue --retry-failed` queues them again.
+
+## Search queries
+
+The search sends each query it embeds to `POST /search-queries`, after its
+response, so the queries can later be grouped by topic. Body:
+
+| Field | Description |
+|---|---|
+| `query` | The query as the user typed it, at most 500 characters. |
+| `language` | The language code of the search, e.g. `fi`. |
+| `vector` | The query's embedding: 32-bit little-endian floats, base64-encoded (in PHP, `base64_encode(pack('g*', ...$vector))`, as `App\Embedding\Vector::encode()` does), as many as the model's dimensions. |
+| `model` | Optional, default `text-embedding-3-large`. |
+
+Queries get normalized. For duplicates after normalization, the first one's
+vector is kept.
+
+Queries with detected personal data are not kept:
+- Emails (string contains @)
+- Phone numbers (six or more digits in a row)
+
+Webhook adds queries to Redis. A worker writes them to `hel-fi-search-queries`
+about once a minute. In case of Elastic outages, Redis has a maximum of 5000
+different queries.
+
+To try it locally:
+
+```bash
+make search-query Q="Miten haen esiopetuspaikkaa?"   # QUERY_LANGUAGE=sv for another language
+make search-queries                                  # stored and waiting queries
+make process-queue                                   # write the waiting ones now
+```
+
+`make search-query` sends a made-up vector, so it tests storing, not search
+quality.
 
 ## Deployment (OpenShift)
 
