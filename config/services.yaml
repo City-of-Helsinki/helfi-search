@@ -22,6 +22,7 @@ parameters:
     app.search_index: hel-fi
     app.embedding_cache_index: hel-fi-embedding-cache
     app.crawl_index_prefix: hel-fi-pages
+    app.search_query_index: hel-fi-search-queries
     # The embeddings API. Without a key, development uses made-up vectors.
     # See src/Embedding/OpenAiEmbeddingClient.php.
     env(OPENAI_API_KEY): ''
@@ -65,6 +66,7 @@ services:
             - '../src/Indexer/{EmbeddingCache,SearchIndex}.php'
             # Created by EmbeddingClientFactory.
             - '../src/Embedding/{FakeEmbeddingClient,OpenAiEmbeddingClient}.php'
+            - '../src/SearchQuery/{SearchQuery,SearchQueryStore}.php'
 
     App\CrawlerConfigLoader:
         arguments: ['%app.crawler_config%']
@@ -87,7 +89,7 @@ services:
             $environment: '%kernel.environment%'
 
     App\Indexer\Indexes:
-        arguments: ['%app.search_index%', '%app.embedding_cache_index%', '%app.crawl_index_prefix%']
+        arguments: ['%app.search_index%', '%app.embedding_cache_index%', '%app.crawl_index_prefix%', '%app.search_query_index%']
 
     App\Webhook\TokenListener:
         arguments:
