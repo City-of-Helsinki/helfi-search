@@ -95,7 +95,12 @@ final class IndexingTest extends WebTestCase
         self::$configFile = self::$temporary . '/crawler.yml';
         file_put_contents(self::$configFile, Yaml::dump($project, 10, 2));
         self::$config = CrawlerConfig::fromFile(self::$configFile);
-        self::$indexes = new Indexes(self::$prefix, self::$prefix . '-cache', self::$prefix . '-pages');
+        self::$indexes = new Indexes(
+            self::$prefix,
+            self::$prefix . '-cache',
+            self::$prefix . '-pages',
+            self::$prefix . '-queries',
+        );
         $redisUrl = getenv('REDIS_URL');
         self::$redis = RedisClientFactory::create(
             is_string($redisUrl) && $redisUrl !== '' ? $redisUrl : 'redis://redis:6379',
@@ -155,7 +160,8 @@ final class IndexingTest extends WebTestCase
 
     public static function tearDownAfterClass(): void
     {
-        foreach ([self::$prefix . '-v1', self::$prefix . '-cache', self::$prefix . '-pages-*'] as $index) {
+        $indexes = ['-v1', '-cache', '-queries', '-pages-*'];
+        foreach (array_map(static fn (string $suffix): string => self::$prefix . $suffix, $indexes) as $index) {
             self::$elasticsearch->delete("/$index", [RequestOptions::HTTP_ERRORS => false]);
         }
         /** @var list<string> $keys */
