@@ -161,9 +161,13 @@ response, so the queries can later be grouped by topic. Body:
 Queries get normalized. For duplicates after normalization, the first one's
 vector is kept.
 
-Queries with detected personal data are not kept:
-- Emails (string contains @)
-- Phone numbers (six or more digits in a row)
+Queries with detected personal data are not kept. The checks run on both the
+query as typed and its normalized form:
+- Emails (the query contains @)
+- Finnish personal identity codes
+- Phone and account numbers (six or more digits, also with spaces, dashes or
+  parentheses between them). Dates and year ranges, such as `24.12.2026`,
+  `2026-12-24` or `2025-2026`, don't count.
 
 The webhook writes each query straight to `hel-fi-search-queries`: a new
 query is added with a `count` of 1, a known one gets its `count` and

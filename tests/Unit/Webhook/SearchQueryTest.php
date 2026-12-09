@@ -106,6 +106,7 @@ final class SearchQueryTest extends WebTestCase
     {
         return [
             'email' => ['matti.meikalainen@hel.fi', 'email'],
+            'email with a space before @' => ['matti @hel.fi', 'email'],
             'phone number' => ['040 123 4567', 'number'],
             'personal identity code' => ['010190-123A', 'personal_identity_code'],
             'nothing left' => ['???', 'empty'],

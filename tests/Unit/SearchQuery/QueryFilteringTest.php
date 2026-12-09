@@ -40,7 +40,7 @@ final class QueryFilteringTest extends TestCase
     #[DataProvider('personalData')]
     public function testFindsPersonalData(string $query, ?string $expected): void
     {
-        $this->assertSame($expected, PersonalDataFilter::match(QueryNormalizer::normalize($query)));
+        $this->assertSame($expected, PersonalDataFilter::match($query));
     }
 
     /**
@@ -52,12 +52,23 @@ final class QueryFilteringTest extends TestCase
             'topic' => ['Miten haen esiopetuspaikkaa?', null],
             'postal code' => ['kirjasto 00100', null],
             'year' => ['kesätyöt 2026', null],
+            'date' => ['aukioloajat 24.12.2026', null],
+            'date with slashes' => ['jätehuolto 24/12/2026', null],
+            'ISO date' => ['tapahtumat 2026-12-24', null],
+            'year range' => ['joulu 2025-2026', null],
+            'year range with en dash' => ['lukuvuosi 2025 – 2026', null],
             'email' => ['matti.meikalainen@hel.fi', 'email'],
+            'email, @ after a space' => ['matti @hel.fi', 'email'],
+            'email, @ before a space' => ['matti@ hel.fi', 'email'],
+            'full-width @' => ['matti＠hel.fi', 'email'],
             'personal identity code' => ['010190-123A', 'personal_identity_code'],
+            'personal identity code with a space' => ['010190 123A', 'personal_identity_code'],
             'personal identity code, new century sign' => ['010105Y123B', 'personal_identity_code'],
             'phone number' => ['09 310 12345', 'number'],
             'mobile number' => ['+358 40 123 4567', 'number'],
             'phone number in parentheses' => ['(09) 31012345', 'number'],
+            'phone number with dashes' => ['040-123-4567', 'number'],
+            'phone number next to a date' => ['24.12.2026 040 123 4567', 'number'],
             'account number' => ['FI21 1234 5600 0007 85', 'number'],
         ];
     }

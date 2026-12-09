@@ -73,7 +73,7 @@ final class SearchQueryController
         if ($normalized === '') {
             return $this->skipped('empty');
         }
-        $personalData = PersonalDataFilter::match($normalized);
+        $personalData = PersonalDataFilter::match($query);
         if ($personalData !== null) {
             return $this->skipped($personalData);
         }
