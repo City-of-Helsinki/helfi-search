@@ -4,13 +4,15 @@ declare(strict_types=1);
 
 namespace App\Tests\Unit\Webhook;
 
-use App\Embedding\EmbeddingModel;
+use App\CrawlerConfig;
+use App\CrawlerConfigLoader;
+use App\Indexer\Indexes;
 use App\Kernel;
-use App\Queue\RedisClientFactory;
 use App\SearchQuery\PersonalDataFilter;
 use App\SearchQuery\QueryNormalizer;
+use App\SearchQuery\SearchQueries;
 use App\SearchQuery\SearchQuery;
-use App\SearchQuery\SearchQueryBuffer;
+use App\SearchQuery\SearchQueryStore;
 use App\Tests\KernelEnvironmentTrait;
 use App\Tests\RedisTrait;
 use App\Tests\Unit\TemporaryDirectoryTrait;
@@ -18,6 +20,7 @@ use App\Webhook\Json;
 use App\Webhook\JsonErrorListener;
 use App\Webhook\SearchQueryController;
 use App\Webhook\TokenListener;
+use App\Worker\Elasticsearch;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\UsesClass;
@@ -30,9 +33,13 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 #[UsesClass(Kernel::class)]
 #[UsesClass(PersonalDataFilter::class)]
 #[UsesClass(QueryNormalizer::class)]
-#[UsesClass(RedisClientFactory::class)]
+#[UsesClass(CrawlerConfig::class)]
+#[UsesClass(CrawlerConfigLoader::class)]
+#[UsesClass(Indexes::class)]
+#[UsesClass(Elasticsearch::class)]
+#[UsesClass(SearchQueryStore::class)]
 #[UsesClass(SearchQuery::class)]
-#[UsesClass(SearchQueryBuffer::class)]
+#[UsesClass(SearchQueries::class)]
 final class SearchQueryTest extends WebTestCase
 {
     use TemporaryDirectoryTrait;
@@ -53,7 +60,13 @@ final class SearchQueryTest extends WebTestCase
     private function send(array|string $body, ?string $token = self::TOKEN): array
     {
         $configFile = $this->temporaryDirectory() . '/crawler.yml';
-        file_put_contents($configFile, "domains:\n  - url: https://nuorten.hel.fi\n");
+        file_put_contents($configFile, <<<'YAML'
+            domains:
+              - url: https://nuorten.hel.fi
+            elasticsearch:
+              host: http://127.0.0.1
+              port: 1
+            YAML);
         self::configureKernel($configFile, $this->redisPrefix(), self::TOKEN);
         $client = self::createClient();
         $server = $token === null ? [] : ['HTTP_AUTHORIZATION' => "Bearer $token"];
@@ -67,32 +80,13 @@ final class SearchQueryTest extends WebTestCase
         return [$response->getStatusCode(), $json];
     }
 
-    /**
-     * @return array<string, array{query: SearchQuery, count: int}>
-     */
-    private function buffered(): array
+    public function testFailsWhenElasticsearchIsUnavailable(): void
     {
-        return (new SearchQueryBuffer($this->redis(), $this->redisPrefix()))->take(100);
-    }
+        [$status, $body] = $this->send(['query' => 'esiopetus', 'language' => 'fi', 'vector' => self::vector()]);
 
-    public function testStoresANormalizedQuery(): void
-    {
-        $vector = self::vector();
-
-        $this->assertSame(
-            [202, ['stored' => true]],
-            $this->send(['query' => ' Miten haen ESIOPETUSPAIKKAA? ', 'language' => 'fi', 'vector' => $vector]),
-        );
-        $this->send([
-            'query' => 'miten haen esiopetuspaikkaa',
-            'language' => 'fi',
-            'model' => 'text-embedding-3-large',
-            'vector' => self::vector(),
-        ]);
-
-        $expected = new SearchQuery('miten haen esiopetuspaikkaa', 'fi', EmbeddingModel::Large, $vector);
-        $this->assertEquals([$expected->key() => ['query' => $expected, 'count' => 2]], $this->buffered());
-        $this->assertSame([], self::loggedMessages('info'));
+        $this->assertSame(503, $status);
+        $this->assertArrayHasKey('error', $body);
+        $this->assertCount(1, self::loggedMessages('error'));
     }
 
     #[DataProvider('skippedData')]
@@ -101,7 +95,7 @@ final class SearchQueryTest extends WebTestCase
         [$status, $body] = $this->send(['query' => $query, 'language' => 'fi', 'vector' => self::vector()]);
 
         $this->assertSame([202, ['stored' => false, 'reason' => $reason]], [$status, $body]);
-        $this->assertSame([], $this->buffered());
+        $this->assertSame([], self::loggedMessages('error'));
         $this->assertSame(["Skipped a search query: $reason."], self::loggedMessages('info'));
     }
 
@@ -125,7 +119,7 @@ final class SearchQueryTest extends WebTestCase
 
         $this->assertSame(400, $status);
         $this->assertArrayHasKey('error', $response);
-        $this->assertSame([], $this->buffered());
+        $this->assertSame([], self::loggedMessages('error'));
     }
 
     /**
@@ -159,6 +153,6 @@ final class SearchQueryTest extends WebTestCase
 
         $this->assertSame(401, $this->send($body, token: null)[0]);
         $this->assertSame(401, $this->send($body, token: 'wrong')[0]);
-        $this->assertSame([], $this->buffered());
+        $this->assertSame([], self::loggedMessages('error'));
     }
 }

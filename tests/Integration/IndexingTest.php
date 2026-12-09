@@ -19,6 +19,8 @@ use App\Pipeline\TextPipeline;
 use App\Queue\DeletedUrls;
 use App\Queue\RedisClientFactory;
 use App\Queue\RedisQueue;
+use App\SearchQuery\SearchQuery;
+use App\SearchQuery\SearchQueryStore;
 use App\Tests\KernelEnvironmentTrait;
 use App\Tests\Unit\CollectingLogger;
 use App\Worker\BatchResult;
@@ -550,5 +552,36 @@ final class IndexingTest extends WebTestCase
 
         $this->assertSame([$recent], $this->crawlIndexes(), 'One that may still be in use stays.');
         self::$elasticsearch->delete("/$recent");
+    }
+
+    public function testSearchQueriesAreCountedAndExpire(): void
+    {
+        $index = self::$indexes->searchQueries;
+        $elasticsearch = Elasticsearch::fromConfig(self::$config);
+        $store = new SearchQueryStore($elasticsearch, $index);
+        $vector = base64_encode(pack('g*', ...array_fill(0, EmbeddingModel::Large->dimensions(), 0.5)));
+        $popular = new SearchQuery('esiopetus', 'fi', EmbeddingModel::Large, $vector);
+        $rare = new SearchQuery('kesätyöt', 'fi', EmbeddingModel::Large, $vector);
+
+        $store->add($popular, new \DateTimeImmutable('2026-03-01'));
+        $store->add($popular, new \DateTimeImmutable('2026-06-01'));
+        $store->add($popular, new \DateTimeImmutable('2026-05-01'));
+        $store->add($rare, new \DateTimeImmutable('2026-03-01'));
+
+        $document = self::$elasticsearch->get("/$index/_doc/{$popular->key()}");
+        $source = json_decode((string) $document->getBody(), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertIsArray($source);
+        $this->assertIsArray($source['_source']);
+        $this->assertSame(3, $source['_source']['count']);
+        $this->assertSame('2026-03-01', $source['_source']['first_seen']);
+        $this->assertSame('2026-06-01', $source['_source']['last_seen'], 'The latest day, not the last write.');
+
+        $elasticsearch->refresh($index);
+        $this->assertSame(1, $store->deleteLastSeenBefore(new \DateTimeImmutable('2026-06-01')));
+        $this->assertSame(
+            404,
+            self::$elasticsearch->get("/$index/_doc/{$rare->key()}", [RequestOptions::HTTP_ERRORS => false])
+                ->getStatusCode(),
+        );
     }
 }

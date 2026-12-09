@@ -78,10 +78,8 @@ search-query: ## Send a search query to the webhook, e.g. make search-query Q="M
 		| curl -s -X POST localhost:8080/search-queries -H "Authorization: Bearer $$WEBHOOK_TOKEN" -H "Content-Type: application/json" --data-binary @-; echo'
 
 PHONY += search-queries
-search-queries: ## Show the stored search queries, and the ones waiting in Redis
+search-queries: ## Show the stored search queries
 	@$(COMPOSE) exec crawler-elastic curl -s "localhost:9200/hel-fi-search-queries/_search?pretty&size=100&_source_excludes=vector"
-	@echo "Waiting in Redis:"
-	@$(COMPOSE) exec redis redis-cli EVAL 'local r = {} for _, k in ipairs(redis.call("HKEYS", KEYS[1])) do local q = cjson.decode(redis.call("HGET", KEYS[1], k)) table.insert(r, q.language .. ": " .. q.query .. " (" .. redis.call("HGET", KEYS[2], k) .. ")") end return r' 2 helfi-search:search-queries helfi-search:search-query-counts
 
 PHONY += console
 console: ## Run a Symfony console command, e.g. make console ARGS="debug:router"

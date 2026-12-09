@@ -8,7 +8,7 @@ use App\Embedding\EmbeddingModel;
 use App\SearchQuery\PersonalDataFilter;
 use App\SearchQuery\QueryNormalizer;
 use App\SearchQuery\SearchQuery;
-use App\SearchQuery\SearchQueryBuffer;
+use App\SearchQuery\SearchQueries;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -22,7 +22,7 @@ final class SearchQueryController
     public const int MAX_QUERY_LENGTH = 500;
 
     public function __construct(
-        private readonly SearchQueryBuffer $buffer,
+        private readonly SearchQueries $searchQueries,
         private readonly LoggerInterface $logger,
     ) {
     }
@@ -79,17 +79,13 @@ final class SearchQueryController
         }
 
         try {
-            $stored = $this->buffer->add(new SearchQuery($normalized, $language, $model, $vector));
+            $this->searchQueries->add(new SearchQuery($normalized, $language, $model, $vector));
         } catch (\Throwable $e) {
-            $this->logger->error('Cannot buffer a search query: {error}', [
+            $this->logger->error('Cannot store a search query: {error}', [
                 'error' => $e->getMessage(),
                 'exception' => $e,
             ]);
-            return Json::error(Response::HTTP_SERVICE_UNAVAILABLE, 'The queue is not available; try again later.');
-        }
-        if (!$stored) {
-            $this->logger->warning('Search query buffer is full; skipped a query.');
-            return $this->skipped('buffer_full');
+            return Json::error(Response::HTTP_SERVICE_UNAVAILABLE, 'Cannot store the query; try again later.');
         }
 
         return Json::response(['stored' => true], Response::HTTP_ACCEPTED);

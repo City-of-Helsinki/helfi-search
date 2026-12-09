@@ -9,7 +9,7 @@ use App\Worker\Elasticsearch;
 final readonly class SearchQueryStore
 {
     private const string INCREMENT = <<<'PAINLESS'
-        ctx._source.count += params.count;
+        ctx._source.count += 1;
         if (params.day.compareTo(ctx._source.last_seen) > 0) {
           ctx._source.last_seen = params.day;
         }
@@ -21,29 +21,33 @@ final readonly class SearchQueryStore
     ) {
     }
 
-    /**
-     * @param array<string, array{query: SearchQuery, count: int}> $queries
-     */
-    public function write(array $queries, \DateTimeInterface $day): void
+    public function add(SearchQuery $query, \DateTimeInterface $day): void
     {
         $date = $day->format('Y-m-d');
 
-        $lines = [];
-        foreach ($queries as $key => $entry) {
-            $lines[] = ['update' => ['_index' => $this->index, '_id' => $key, 'retry_on_conflict' => 3]];
-            $lines[] = [
+        $this->elasticsearch->request(
+            'POST',
+            sprintf('/%s/_update/%s', $this->index, $query->key()),
+            [
                 'script' => [
                     'source' => self::INCREMENT,
                     'lang' => 'painless',
-                    'params' => ['count' => $entry['count'], 'day' => $date],
+                    'params' => ['day' => $date],
                 ],
-                'upsert' => $entry['query']->toArray() + [
-                    'count' => $entry['count'],
+                'upsert' => $query->toArray() + [
+                    'count' => 1,
                     'first_seen' => $date,
                     'last_seen' => $date,
                 ],
-            ];
-        }
-        $this->elasticsearch->bulk($lines);
+            ],
+            ['retry_on_conflict' => 3],
+        );
+    }
+
+    public function deleteLastSeenBefore(\DateTimeInterface $day): int
+    {
+        return $this->elasticsearch->deleteByQuery($this->index, [
+            'range' => ['last_seen' => ['lt' => $day->format('Y-m-d')]],
+        ]);
     }
 }

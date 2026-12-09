@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Command;
 
 use App\Queue\RedisQueue;
-use App\SearchQuery\SearchQueryFlusher;
+use App\SearchQuery\SearchQueries;
 use App\Worker\BatchResult;
 use App\Worker\Reindexer;
 use Psr\Log\LoggerInterface;
@@ -25,7 +25,7 @@ final class WorkerCommand extends Command implements SignalableCommandInterface
     /** How often to touch the liveness file at most. */
     private const int ALIVE_INTERVAL = 10;
 
-    public const int SEARCH_QUERY_INTERVAL = 60;
+    public const int SEARCH_QUERY_EXPIRY_INTERVAL = 20 * 3600;
 
     private bool $running = true;
     private string $aliveFile = '';
@@ -34,7 +34,7 @@ final class WorkerCommand extends Command implements SignalableCommandInterface
     public function __construct(
         private readonly RedisQueue $queue,
         private readonly Reindexer $reindexer,
-        private readonly SearchQueryFlusher $searchQueries,
+        private readonly SearchQueries $searchQueries,
         private readonly LoggerInterface $logger,
     ) {
         parent::__construct();
@@ -113,7 +113,9 @@ final class WorkerCommand extends Command implements SignalableCommandInterface
             try {
                 $this->alive(force: true);
                 $this->queue->heartbeat($worker);
-                $this->flushSearchQueries(force: $once);
+                if (!$once) {
+                    $this->expireSearchQueries();
+                }
                 $result = $this->reindexer->run($batchSize, $settle, self::LEASE_SECONDS, $shouldStop);
             } catch (\Throwable $e) {
                 // Redis is unreachable, or failing over: wait and try again.
@@ -149,16 +151,16 @@ final class WorkerCommand extends Command implements SignalableCommandInterface
         return $failed ? self::FAILURE : self::SUCCESS;
     }
 
-    private function flushSearchQueries(bool $force): void
+    private function expireSearchQueries(): void
     {
-        if (!$force && !$this->queue->onceEvery('search-queries', self::SEARCH_QUERY_INTERVAL)) {
+        if (!$this->queue->onceEvery('search-query-expiry', self::SEARCH_QUERY_EXPIRY_INTERVAL)) {
             return;
         }
 
         try {
-            $this->searchQueries->run();
+            $this->searchQueries->expire();
         } catch (\Throwable $e) {
-            $this->logger->error('Cannot store search queries: {error}', [
+            $this->logger->error('Cannot delete expired search queries: {error}', [
                 'error' => $e->getMessage(),
                 'exception' => $e,
             ]);
