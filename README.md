@@ -10,7 +10,8 @@ minute.
 
 - **webhook** ([FrankenPHP](https://frankenphp.dev)): accepts change
   notifications for the sites in `config/crawler.yml` and adds them to the
-  queue in Redis.
+  queue in Redis. Also stores [search queries](#search-queries) in
+  Elasticsearch.
 - **worker**: runs all the time. Once a URL has had no new changes for 30
   seconds, recrawls the changed pages and deletes the removed ones.
 - **full crawl**: crawls every site and removes pages that no longer exist.
@@ -28,11 +29,13 @@ Both crawl the same way and process the pages with the same code
 | `hel-fi-pages-<crawl>` | One per crawl, deleted when the crawl is processed: the crawler's output, each page's HTML. |
 | `hel-fi` | The search index (an alias of `hel-fi-v1`): URL, title (`label`), language, content type (`entity_bundle`, from `<meta name="helfi_content_type">`), Markdown, and the chunks' snippets, section anchors and vectors (`embeddings_text_embedding_3_large`). The field names are those of the `helfi_search` Drupal module. |
 | `hel-fi-embedding-cache` | A vector per chunk, by content hash. Unchanged pages aren't processed again, and a changed page re-embeds only its changed chunks. The full crawl prunes unused vectors once a day. |
+| `hel-fi-search-queries` | The search queries users made, one document per normalized query: the query, `language`, `model`, its `vector`, how many times it was searched (`count`), and the days it was first and last searched. Kept for 90 days after the last search. See [Search queries](#search-queries). |
 
 The text processing (`src/Pipeline/`) is ported from `helfi_search`.
 
-The webhook and the worker share only the queue in Redis
-([`src/Queue/RedisQueue.php`](src/Queue/RedisQueue.php)). Both are one
+For content changes, the webhook and the worker share only the queue in Redis
+([`src/Queue/RedisQueue.php`](src/Queue/RedisQueue.php)). The webhook writes to
+Elasticsearch only for search queries. Both are one
 [Symfony](https://symfony.com) application: the webhook is `public/index.php`,
 the worker and the full crawl are the `app:worker` and `app:crawl` commands
 (`bin/console`). Services are configured in
@@ -99,8 +102,8 @@ locally).
 |---|---|---|
 | `WEBHOOK_TOKEN` | webhook | Shared secret for the API. Required. |
 | `APP_ENV` | all | Symfony environment: `prod` in the images, `dev` locally. |
-| `ELASTICSEARCH_HOST`, `ELASTICSEARCH_PORT` | worker, crawl | Override the connection in `crawler.yml`. |
-| `ELASTICSEARCH_API_KEY` or `ELASTICSEARCH_USERNAME` and `ELASTICSEARCH_PASSWORD` | worker, crawl | Credentials. Never put them in `crawler.yml`. |
+| `ELASTICSEARCH_HOST`, `ELASTICSEARCH_PORT` | webhook, worker, crawl | Override the connection in `crawler.yml`. |
+| `ELASTICSEARCH_API_KEY` or `ELASTICSEARCH_USERNAME` and `ELASTICSEARCH_PASSWORD` | webhook, worker, crawl | Credentials. Never put them in `crawler.yml`. |
 | `OPENAI_API_KEY` | worker, crawl | The embeddings API key. Without it, local development uses made-up vectors (fine for testing indexing, not search quality); production fails until it's set. |
 | `OPENAI_BASE_URL` | worker, crawl | Default `https://api.openai.com/v1`. For Azure OpenAI: `https://<resource>.openai.azure.com/openai/deployments/{model}`. |
 | `REDIS_URL` | all | One Redis server, e.g. `redis://redis:6379` (the default). Used when `REDIS_SENTINELS` is empty. |
@@ -121,6 +124,7 @@ All requests except `/health` need `Authorization: Bearer <WEBHOOK_TOKEN>`.
 | Request | Response |
 |---|---|
 | `POST /webhook` with `{"url": "https://…", "action": "update"}` | `202` queued. `action` is `update` (default) or `delete`. `400` invalid request, `401` wrong token, `422` site not in `crawler.yml`. |
+| `POST /search-queries` with `{"query": "…", "language": "fi", "vector": "<base64>"}` | `202` with `{"stored": true}`, or `{"stored": false, "reason": "…"}` when the query isn't stored. `400` invalid request, `503` Elasticsearch unavailable. See [Search queries](#search-queries). |
 | `GET /status` | `{"pending": 3, "processing": 1, "batches": 1, "failed": 0, "workers": ["worker-1"]}`: changes waiting, URLs in batches being processed, failed changes (see `bin/console app:queue`), and the workers seen in the last 15 minutes. |
 | `GET /health` | `200` when ready, `503` when Redis or `crawler.yml` isn't usable. A `POST /webhook` gets `503` too when Redis is down: retry later. |
 
@@ -142,6 +146,47 @@ A change that fails is retried after 1, 2, 4 and 8 minutes, then marked as
 failed. `bin/console app:queue` lists the failed changes with their errors, and
 `bin/console app:queue --retry-failed` queues them again.
 
+## Search queries
+
+The search sends each query it embeds to `POST /search-queries`, after its
+response, so the queries can later be grouped by topic. Body:
+
+| Field | Description |
+|---|---|
+| `query` | The query as the user typed it, at most 500 characters. |
+| `language` | The language code of the search, e.g. `fi`. |
+| `vector` | The query's embedding: 32-bit little-endian floats, base64-encoded (in PHP, `base64_encode(pack('g*', ...$vector))`, as `App\Embedding\Vector::encode()` does), as many as the model's dimensions. |
+| `model` | Optional, default `text-embedding-3-large`. |
+
+Queries get normalized. For duplicates after normalization, the first one's
+vector is kept.
+
+Queries with detected personal data are not kept. The checks run on both the
+query as typed and its normalized form:
+- Emails (the query contains @)
+- Finnish personal identity codes
+- Phone and account numbers (six or more digits, also with spaces, dashes or
+  parentheses between them). Dates and year ranges, such as `24.12.2026`,
+  `2026-12-24` or `2025-2026`, don't count.
+
+The webhook writes each query straight to `hel-fi-search-queries`: a new
+query is added with a `count` of 1, a known one gets its `count` and
+`last_seen` updated. When Elasticsearch is down, the webhook answers `503` and
+the query is lost.
+
+A query is deleted when nobody has searched for it in 90 days (`last_seen`).
+A worker checks for those about once a day.
+
+To try it locally:
+
+```bash
+make search-query Q="Miten haen esiopetuspaikkaa?"   # QUERY_LANGUAGE=sv for another language
+make search-queries                                  # stored queries
+```
+
+`make search-query` sends a made-up vector, so it tests storing, not search
+quality.
+
 ## Deployment (OpenShift)
 
 The images build on base images from
@@ -156,7 +201,7 @@ make build-openshift                      # DOCKER_BUILD_TAG=dev for the dev bas
 
 | Resource | Notes |
 |---|---|
-| Webhook Deployment | 2 or more replicas. Port 8080, probes on `GET /health`, a Route in front. `WEBHOOK_TOKEN` from a Secret, and the `REDIS_*` variables. |
+| Webhook Deployment | 2 or more replicas. Port 8080, probes on `GET /health`, a Route in front. `WEBHOOK_TOKEN` from a Secret, and the `REDIS_*` and `ELASTICSEARCH_*` variables (for search queries; credentials from a Secret). |
 | Worker Deployment | 2 replicas, sized for one crawl each. The image's default command, `app:worker`, keeps running. `terminationGracePeriodSeconds: 30`: on SIGTERM it stops its crawl and returns the batch to the queue. Liveness probe: `find /tmp/worker-alive -mmin -15 \| grep -q .` (the worker touches the file while it works or waits). `ELASTICSEARCH_*`, `OPENAI_*` and `REDIS_*` variables; credentials and the API key from a Secret. |
 | Full crawl CronJob | Nightly, the worker image, as an indexed Job: `completionMode: Indexed`, `completions` the number of sites in `crawler.yml`, `parallelism` e.g. 3, and the command `php /app/bin/console app:crawl --site=$(JOB_COMPLETION_INDEX)`. Each pod crawls one site and removes that site's pages that are gone. Same variables as the worker. |
 | Redis | The platform's Sentinel setup (`REDIS_SENTINELS`), or one server (`REDIS_URL`). The queue is small: one entry per changed URL. If it's lost, the next full crawl catches up. |
@@ -168,7 +213,8 @@ needed.
 
 ### Running several replicas
 
-- **Webhook**: stateless; every request writes to Redis.
+- **Webhook**: stateless; every request writes to Redis, or for search
+  queries to Elasticsearch.
 - **Workers**: each claims a batch of up to 200 URLs at a time
   (`--batch-size`). A URL is in at most one batch at a time, so changes to one
   URL are always applied in order. A worker renews its batch's lease while it

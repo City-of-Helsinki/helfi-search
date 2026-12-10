@@ -5,6 +5,9 @@ LIMIT ?= 50
 ARGS ?=
 # The base images' tag for `make build-openshift`.
 DOCKER_BUILD_TAG ?= latest
+# The query and its language for `make search-query`.
+Q ?=
+QUERY_LANGUAGE ?= fi
 
 .DEFAULT_GOAL := help
 
@@ -67,6 +70,16 @@ queue: ## Show the queue and its failed changes
 PHONY += search
 search: ## Show the indexed documents
 	$(COMPOSE) exec crawler-elastic curl -s "localhost:9200/hel-fi/_search?pretty&_source_excludes=markdown"
+
+PHONY += search-query
+search-query: ## Send a search query to the webhook, e.g. make search-query Q="Miten haen esiopetuspaikkaa?"
+	@$(COMPOSE) exec -T -e Q="$(Q)" -e QUERY_LANGUAGE="$(QUERY_LANGUAGE)" webhook sh -c '\
+		php -r "echo json_encode([\"query\" => getenv(\"Q\"), \"language\" => getenv(\"QUERY_LANGUAGE\"), \"vector\" => base64_encode(pack(\"g*\", ...array_fill(0, 3072, 0.1)))]);" \
+		| curl -s -X POST localhost:8080/search-queries -H "Authorization: Bearer $$WEBHOOK_TOKEN" -H "Content-Type: application/json" --data-binary @-; echo'
+
+PHONY += search-queries
+search-queries: ## Show the stored search queries
+	@$(COMPOSE) exec crawler-elastic curl -s "localhost:9200/hel-fi-search-queries/_search?pretty&size=100&_source_excludes=vector"
 
 PHONY += console
 console: ## Run a Symfony console command, e.g. make console ARGS="debug:router"

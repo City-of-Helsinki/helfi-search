@@ -19,6 +19,8 @@ use App\Pipeline\TextPipeline;
 use App\Queue\DeletedUrls;
 use App\Queue\RedisClientFactory;
 use App\Queue\RedisQueue;
+use App\SearchQuery\SearchQuery;
+use App\SearchQuery\SearchQueryStore;
 use App\Tests\KernelEnvironmentTrait;
 use App\Tests\Unit\CollectingLogger;
 use App\Worker\BatchResult;
@@ -95,7 +97,12 @@ final class IndexingTest extends WebTestCase
         self::$configFile = self::$temporary . '/crawler.yml';
         file_put_contents(self::$configFile, Yaml::dump($project, 10, 2));
         self::$config = CrawlerConfig::fromFile(self::$configFile);
-        self::$indexes = new Indexes(self::$prefix, self::$prefix . '-cache', self::$prefix . '-pages');
+        self::$indexes = new Indexes(
+            self::$prefix,
+            self::$prefix . '-cache',
+            self::$prefix . '-pages',
+            self::$prefix . '-queries',
+        );
         $redisUrl = getenv('REDIS_URL');
         self::$redis = RedisClientFactory::create(
             is_string($redisUrl) && $redisUrl !== '' ? $redisUrl : 'redis://redis:6379',
@@ -155,7 +162,8 @@ final class IndexingTest extends WebTestCase
 
     public static function tearDownAfterClass(): void
     {
-        foreach ([self::$prefix . '-v1', self::$prefix . '-cache', self::$prefix . '-pages-*'] as $index) {
+        $indexes = ['-v1', '-cache', '-queries', '-pages-*'];
+        foreach (array_map(static fn (string $suffix): string => self::$prefix . $suffix, $indexes) as $index) {
             self::$elasticsearch->delete("/$index", [RequestOptions::HTTP_ERRORS => false]);
         }
         /** @var list<string> $keys */
@@ -544,5 +552,36 @@ final class IndexingTest extends WebTestCase
 
         $this->assertSame([$recent], $this->crawlIndexes(), 'One that may still be in use stays.');
         self::$elasticsearch->delete("/$recent");
+    }
+
+    public function testSearchQueriesAreCountedAndExpire(): void
+    {
+        $index = self::$indexes->searchQueries;
+        $elasticsearch = Elasticsearch::fromConfig(self::$config);
+        $store = new SearchQueryStore($elasticsearch, $index);
+        $vector = base64_encode(pack('g*', ...array_fill(0, EmbeddingModel::Large->dimensions(), 0.5)));
+        $popular = new SearchQuery('esiopetus', 'fi', EmbeddingModel::Large, $vector);
+        $rare = new SearchQuery('kesätyöt', 'fi', EmbeddingModel::Large, $vector);
+
+        $store->add($popular, new \DateTimeImmutable('2026-03-01'));
+        $store->add($popular, new \DateTimeImmutable('2026-06-01'));
+        $store->add($popular, new \DateTimeImmutable('2026-05-01'));
+        $store->add($rare, new \DateTimeImmutable('2026-03-01'));
+
+        $document = self::$elasticsearch->get("/$index/_doc/{$popular->key()}");
+        $source = json_decode((string) $document->getBody(), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertIsArray($source);
+        $this->assertIsArray($source['_source']);
+        $this->assertSame(3, $source['_source']['count']);
+        $this->assertSame('2026-03-01', $source['_source']['first_seen']);
+        $this->assertSame('2026-06-01', $source['_source']['last_seen'], 'The latest day, not the last write.');
+
+        $elasticsearch->refresh($index);
+        $this->assertSame(1, $store->deleteLastSeenBefore(new \DateTimeImmutable('2026-06-01')));
+        $this->assertSame(
+            404,
+            self::$elasticsearch->get("/$index/_doc/{$rare->key()}", [RequestOptions::HTTP_ERRORS => false])
+                ->getStatusCode(),
+        );
     }
 }
