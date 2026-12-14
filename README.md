@@ -144,6 +144,9 @@ failed. `bin/console app:queue` lists the failed changes with their errors, and
 
 ## Deployment (OpenShift)
 
+For an overview of the components, technologies and platform requirements,
+see [docs/openshift.md](docs/openshift.md).
+
 The images build on base images from
 [City-of-Helsinki/drupal-docker-images](https://github.com/City-of-Helsinki/drupal-docker-images)
 (`helfi-search/`): `helfi-search-webhook` and
