@@ -13,7 +13,7 @@ final class IndexesTest extends TestCase
 {
     public function testCrawlIndexes(): void
     {
-        $indexes = new Indexes('hel-fi', 'hel-fi-embedding-cache', 'hel-fi-pages');
+        $indexes = new Indexes('hel-fi', 'hel-fi-embedding-cache', 'hel-fi-pages', 'hel-fi-search-queries');
         $before = time();
         $index = $indexes->newCrawlIndex();
 

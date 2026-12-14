@@ -9,8 +9,9 @@ name: helfi-search
 # "internal" for Elasticsearch.
 
 services:
-  # Only the crawler and the worker use it, over the internal network. To
-  # query it: docker compose exec crawler-elastic curl -s localhost:9200/...
+  # The crawler, the worker and the webhook (for search queries) use it, over
+  # the internal network. To query it:
+  # docker compose exec crawler-elastic curl -s localhost:9200/...
   crawler-elastic:
     image: docker.elastic.co/elasticsearch/elasticsearch:9.5.3
     environment:
@@ -113,10 +114,9 @@ services:
       setup:
         condition: service_completed_successfully
 
-  # Receives content update notifications and adds them to the queue in Redis.
-  # It never talks to the crawler or Elasticsearch: the queue is the only thing
-  # it shares with the workers. It reads config/crawler.yml only for the list
-  # of sites to accept.
+  # Receives content update notifications and adds them to the queue in Redis,
+  # and stores search queries in Elasticsearch. It reads config/crawler.yml
+  # for the list of sites to accept and the Elasticsearch connection.
   webhook:
     build:
       context: .
@@ -134,6 +134,7 @@ services:
     networks:
       - stonehenge-network
       - queue
+      - internal
     depends_on:
       redis:
         condition: service_healthy

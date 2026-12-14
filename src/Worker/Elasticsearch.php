@@ -23,9 +23,9 @@ final class Elasticsearch
     /**
      * Connects as configured in crawler.yml, with its environment overrides.
      */
-    public static function fromConfig(CrawlerConfig $config): self
+    public static function fromConfig(CrawlerConfig $config, int $timeout = 60): self
     {
-        $options = ['base_uri' => $config->elasticsearchUrl(), RequestOptions::TIMEOUT => 60];
+        $options = ['base_uri' => $config->elasticsearchUrl(), RequestOptions::TIMEOUT => $timeout];
 
         $credentials = $config->elasticsearchCredentials();
         if (isset($credentials['api_key'])) {

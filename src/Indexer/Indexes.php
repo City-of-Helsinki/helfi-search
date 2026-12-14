@@ -24,6 +24,7 @@ final readonly class Indexes
         public string $search,
         public string $embeddingCache,
         public string $crawlPrefix,
+        public string $searchQueries,
     ) {
     }
 
@@ -158,6 +159,27 @@ final readonly class Indexes
                     'model' => ['type' => 'keyword'],
                     // 32-bit floats, see Vector.
                     'vector' => ['type' => 'binary'],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * @return array<mixed>
+     */
+    public static function searchQueriesMapping(): array
+    {
+        return [
+            'mappings' => [
+                'dynamic' => 'strict',
+                'properties' => [
+                    'query' => ['type' => 'keyword'],
+                    'language' => ['type' => 'keyword'],
+                    'model' => ['type' => 'keyword'],
+                    'vector' => ['type' => 'binary'],
+                    'count' => ['type' => 'long'],
+                    'first_seen' => ['type' => 'date', 'format' => 'strict_date'],
+                    'last_seen' => ['type' => 'date', 'format' => 'strict_date'],
                 ],
             ],
         ];

@@ -24,6 +24,7 @@ final readonly class IndexSetup
     public function run(Elasticsearch $elasticsearch): void
     {
         $this->create($elasticsearch, $this->indexes->embeddingCache, Indexes::embeddingCacheMapping());
+        $this->create($elasticsearch, $this->indexes->searchQueries, Indexes::searchQueriesMapping());
 
         $alias = $this->indexes->search;
         if ($elasticsearch->exists($alias)) {
