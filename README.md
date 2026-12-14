@@ -198,10 +198,6 @@ The images build on base images from
 `helfi-search-elasticsearch-crawler`. `DOCKER_BUILD_TAG` selects their tag:
 `latest` by default, `dev` in the testing and staging environments.
 
-```bash
-make build-openshift                      # DOCKER_BUILD_TAG=dev for the dev base images
-```
-
 | Resource | Notes |
 |---|---|
 | Webhook Deployment | 2 or more replicas. Port 8080, probes on `GET /health`, a Route in front. `WEBHOOK_TOKEN` from a Secret, and the `REDIS_*` and `ELASTICSEARCH_*` variables (for search queries; credentials from a Secret). |
