@@ -1,6 +1,6 @@
 # Running on OpenShift
 
-How to set the service up in an OpenShift project. For how it works, see the
+For how it works, see the
 [README](../README.md), and for several replicas at once,
 [Running several replicas](../README.md#running-several-replicas).
 
@@ -57,7 +57,7 @@ A username and password work too: `ELASTICSEARCH_USERNAME` and
 
 ## Setting up
 
-The manifests below are a starting point. 
+The manifests below are a starting point.
 
 ### 1. Build the images
 
