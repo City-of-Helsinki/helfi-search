@@ -45,7 +45,7 @@ jobs:
         run: docker compose exec webhook vendor/bin/phpcs
 
       - name: Run PHPStan
-        run: docker compose exec webhook vendor/bin/phpstan analyse --no-progress
+        run: docker compose exec webhook vendor/bin/phpstan analyse --memory-limit=512M --no-progress
 
       # With coverage: PCOV is installed in the local webhook image, off by
       # default.

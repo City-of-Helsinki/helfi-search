@@ -113,7 +113,7 @@ phpcbf: ## Fix coding standard violations
 
 PHONY += phpstan
 phpstan: ## Static analysis (PHPStan, level max)
-	$(COMPOSE) exec webhook vendor/bin/phpstan analyse
+	$(COMPOSE) exec webhook vendor/bin/phpstan analyse --memory-limit=512M
 
 PHONY += check
 check: phpcs phpstan test test-integration ## All checks: PHPCS, PHPStan, unit and integration tests
