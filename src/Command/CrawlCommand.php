@@ -50,7 +50,8 @@ final class CrawlCommand extends Command
             ->setHelp(<<<'HELP'
                 By default, runs one crawl of every page of every site in crawler.yml,
                 processed into the search index. Then removes the pages it didn't find
-                from the search index.
+                from the search index. A site without any pages (e.g. because it's down)
+                keeps its indexed pages, and the command fails.
 
                 With <info>--site</info>, crawls only that site, and removes only its pages
                 that are gone. Crawls of different sites can run at the same time, e.g. as

@@ -22,8 +22,9 @@ interface IndexerInterface
      * @param (\Closure(): void)|null $tick Called regularly while working. An
      *   exception it throws stops the crawl, and is rethrown.
      *
-     * @throws \RuntimeException If the crawl or any page fails. The pages
-     *   that didn't fail are processed.
+     * @throws \RuntimeException If the crawl or any page fails, or a sweeping
+     *   crawl finds no pages on a site (its indexed pages are then kept). The
+     *   pages that didn't fail are processed.
      */
     public function crawl(CrawlerConfig $config, array $crawlConfig, bool $sweep, ?\Closure $tick = null): void;
 

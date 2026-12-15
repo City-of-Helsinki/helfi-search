@@ -66,7 +66,7 @@ final readonly class Indexer implements IndexerInterface
                 $crawlError = $e;
             }
 
-            $stats = $this->processIndex($elasticsearch, $config, $index, $tick);
+            [$stats, $found] = $this->processIndex($elasticsearch, $config, $index, $tick);
         } finally {
             $elasticsearch->deleteIndex($index);
         }
@@ -83,7 +83,9 @@ final readonly class Indexer implements IndexerInterface
         }
 
         // Only after a complete crawl: otherwise the pages it missed would be
-        // deleted.
+        // deleted. For the same reason, not for sites without a single page:
+        // the crawler also succeeds when it can't reach a site.
+        $empty = [];
         if ($sweep) {
             $instances = [];
             foreach (is_array($crawlConfig['domains'] ?? null) ? $crawlConfig['domains'] : [] as $domain) {
@@ -91,13 +93,19 @@ final readonly class Indexer implements IndexerInterface
                     $instances[] = (string) parse_url($domain['url'], PHP_URL_HOST);
                 }
             }
+            $empty = array_values(array_diff($instances, $found));
             $deleted = (new SearchIndex($elasticsearch, $this->indexes->search))
-                ->deleteProcessedBefore($start, $instances);
+                ->deleteProcessedBefore($start, array_values(array_intersect($instances, $found)));
             $this->logger->info('Removed {deleted} page(s) no longer found.', ['deleted' => $deleted]);
         }
 
         if ($stats['failed'] > 0) {
             throw new \RuntimeException("{$stats['failed']} page(s) failed to process; see the log above.");
+        }
+        if ($empty !== []) {
+            throw new \RuntimeException(
+                'No pages found on ' . implode(', ', $empty) . ': its indexed pages were kept.',
+            );
         }
     }
 
@@ -135,7 +143,8 @@ final readonly class Indexer implements IndexerInterface
 
     /**
      * @param (\Closure(): void)|null $tick
-     * @return Stats
+     * @return array{Stats, list<string>} The counts, and the hosts of the
+     *   sites the crawl found pages on.
      */
     private function processIndex(
         Elasticsearch $elasticsearch,
@@ -163,7 +172,11 @@ final readonly class Indexer implements IndexerInterface
         );
 
         $batch = [];
+        $found = [];
         foreach ($crawled as $id => $source) {
+            if (is_string($source['url'] ?? null)) {
+                $found[$this->instance($config, $source['url'])] = true;
+            }
             $batch[$id] = $source;
             if (count($batch) === self::BATCH_SIZE) {
                 $this->processBatch($elasticsearch, $config, $batch, $stats);
@@ -177,7 +190,7 @@ final readonly class Indexer implements IndexerInterface
             $this->processBatch($elasticsearch, $config, $batch, $stats);
         }
 
-        return $stats;
+        return [$stats, array_map('strval', array_keys($found))];
     }
 
     /**

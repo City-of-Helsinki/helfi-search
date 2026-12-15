@@ -540,6 +540,44 @@ final class IndexingTest extends WebTestCase
         $this->assertContains("Skipped $url: a newer version is already indexed.", $logger->messages('info'));
     }
 
+    /**
+     * A site that can't be reached during a full crawl keeps its pages, and
+     * the crawl fails. Other sites in the same crawl are still swept.
+     */
+    #[Depends('testOlderCrawlDoesNotReplaceANewerVersion')]
+    public function testUnreachableSiteKeepsItsPages(): void
+    {
+        $search = self::$indexes->search;
+        $host = (string) parse_url(self::$site->url, PHP_URL_HOST);
+        foreach (['unreachable' => '127.0.0.2', 'gone' => $host] as $id => $instance) {
+            self::$elasticsearch->put("/$search/_doc/$id?refresh=true", [RequestOptions::JSON => [
+                'url' => "http://$instance/$id",
+                'instance' => $instance,
+                'processed_at' => '2020-01-01T00:00:00Z',
+            ]]);
+        }
+        $config = self::$config->toArray();
+        $this->assertIsArray($config['domains']);
+        // Nothing listens there.
+        $config['domains'][] = ['url' => 'http://127.0.0.2:1'];
+
+        $error = null;
+        try {
+            $this->indexer()->crawl(self::$config, $config, sweep: true);
+        } catch (\RuntimeException $e) {
+            $error = $e->getMessage();
+        }
+
+        $status = static fn (string $id): int => self::$elasticsearch
+            ->get("/$search/_doc/$id", [RequestOptions::HTTP_ERRORS => false])
+            ->getStatusCode();
+        $this->assertSame(200, $status('unreachable'), 'The unreachable site keeps its pages.');
+        $this->assertSame(404, $status('gone'), 'The other site is swept.');
+        $this->assertNotNull($this->document('/page-b.html'));
+        $this->assertSame('No pages found on 127.0.0.2: its indexed pages were kept.', $error);
+        $this->assertSame([], $this->crawlIndexes(), 'The crawl deletes its own index.');
+    }
+
     public function testCleanUpRemovesAbandonedCrawlIndexes(): void
     {
         $abandoned = self::$indexes->crawlPrefix . '-20200101-000000-0123abcd';
