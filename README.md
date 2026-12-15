@@ -189,26 +189,8 @@ quality.
 
 ## Deployment (OpenShift)
 
-For an overview of the components, technologies and platform requirements,
-see [docs/openshift.md](docs/openshift.md).
-
-The images build on base images from
-[City-of-Helsinki/drupal-docker-images](https://github.com/City-of-Helsinki/drupal-docker-images)
-(`helfi-search/`): `helfi-search-webhook` and
-`helfi-search-elasticsearch-crawler`. `DOCKER_BUILD_TAG` selects their tag:
-`latest` by default, `dev` in the testing and staging environments.
-
-| Resource | Notes |
-|---|---|
-| Webhook Deployment | 2 or more replicas. Port 8080, probes on `GET /health`, a Route in front. `WEBHOOK_TOKEN` from a Secret, and the `REDIS_*` and `ELASTICSEARCH_*` variables (for search queries; credentials from a Secret). |
-| Worker Deployment | 2 replicas, sized for one crawl each. The image's default command, `app:worker`, keeps running. `terminationGracePeriodSeconds: 30`: on SIGTERM it stops its crawl and returns the batch to the queue. Liveness probe: `find /tmp/worker-alive -mmin -15 \| grep -q .` (the worker touches the file while it works or waits). `ELASTICSEARCH_*`, `OPENAI_*` and `REDIS_*` variables; credentials and the API key from a Secret. |
-| Full crawl CronJob | Nightly, the worker image, as an indexed Job: `completionMode: Indexed`, `completions` the number of sites in `crawler.yml`, `parallelism` e.g. 3, and the command `php /app/bin/console app:crawl --site=$(JOB_COMPLETION_INDEX)`. Each pod crawls one site and removes that site's pages that are gone. Same variables as the worker. |
-| Redis | The platform's Sentinel setup (`REDIS_SENTINELS`), or one server (`REDIS_URL`). The queue is small: one entry per changed URL. If it's lost, the next full crawl catches up. |
-| Setup | `php /app/bin/console app:setup` in the worker image, on every deployment (e.g. a Job or an init container): creates missing indexes, leaves existing ones alone. |
-| Elasticsearch | External. Vectors take space: about 12 kB per chunk in the search index and 16 kB in the cache. |
-
-Both images run as any non-root user, as OpenShift requires. No volumes are
-needed.
+See [docs/openshift.md](docs/openshift.md) for the requirements, manifests,
+first-time setup and operations.
 
 ### Running several replicas
 
